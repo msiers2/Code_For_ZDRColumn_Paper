@@ -27,8 +27,8 @@ Makefile was edited for local compiler settings.
 [namelist.input](namelist.input) is the namelist for the NSSL two-moment (2M)
 runs. For the three-moment (3M) runs, set `nssl_3moment = .true.`.
 
-All ensemble members used the same namelist; members differ only in their
-input sounding.
+All ensemble members used the same namelist (bar 2M/3M changes); members differ only in their
+input sounding 
 
 ### Input soundings
 
