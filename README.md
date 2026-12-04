@@ -15,7 +15,7 @@ Code to reproduce the figures in this paper.
 
 ## CR-SIM setup
 
-Synthetic radar variables were computed with CR-SIM v4.0, using Ted Mansell's
+Synthetic radar variables were computed with [CR-SIM v4.0](https://github.com/marikooue/CR-SIM), using Ted Mansell's
 version with NSSL 2- and 3-moment microphysics support
 ([github.com/MicroTed/CR-SIM](https://github.com/MicroTed/CR-SIM), `develop`
 branch, commit `9aa0423`, 25 Jun 2025). The source code was unmodified; only
