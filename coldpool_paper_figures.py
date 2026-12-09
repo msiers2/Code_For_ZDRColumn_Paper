@@ -36,12 +36,12 @@ import os
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 import metpy.calc as mpcalc
 from metpy.units import units
 import numpy as np
 import pandas as pd
-import seaborn as sns
 import xarray as xr
 
 # ============================================================================
@@ -49,8 +49,8 @@ import xarray as xr
 # ============================================================================
 cm1outDir_template = '/scratch/negishi/msiers/coffer_cm1_nssl{}_{}_n{:02d}/'
 file_template = 'cm1out_{:06d}.nc'
-csv_dir = "cold_pool_analysis/csvs"
-plot_dir = "cold_pool_analysis/plots"
+csv_dir = "cold_pool_analysis123/csvs"
+plot_dir = "cold_pool_analysis123/plots"
 composite_dir = os.path.join(plot_dir, "composites")
 
 initial_file = 1              # initial state, used for the theta_e reference
@@ -67,6 +67,14 @@ dbz_contour = 10
 map_levels = [-100, -8, -7, -6, -5, -4, -3, -2, -1]
 map_colors = ['#003366', '#0055aa', '#0077cc', '#3399ff',
               '#66b3ff', '#99ccff', '#cce6ff', '#e6f2ff']
+
+# Violins. Scheme colors match the ZDR/TLV figures. Event markers are used in
+# the pooled 2M vs 3M figure only; the triangle is larger so both read equally.
+scheme_colors = ['#2E86AB', '#E63946']          # 2M, 3M
+event_colors = ['#9467bd', '#ff7f0e']           # tornadic, non-tornadic
+event_markers = {'torV2': ('o', 46), 'ntV2': ('^', 60)}   # (marker, size)
+event_labels = {'torV2': 'Tornadic', 'ntV2': 'Non-tornadic'}
+violin_dpi = 300
 
 microphysics_types = ['2m', '3m']
 event_types = ['torV2', 'ntV2']
@@ -245,43 +253,64 @@ def plot_composite_maps(all_results):
         plt.close()
 
 
-def plot_violins(avg_df, group_a, group_b, colors, suptitle, filename):
+def plot_violins(avg_df, group_a, group_b, colors, suptitle, filename,
+                 y_tops, mark_events=False):
     """
     One 2x2 violin figure (one panel per threshold) comparing two groups of
-    members. Each group is (label, boolean mask over avg_df rows).
+    members. Each group is (label, boolean mask over avg_df rows). Each panel's
+    y-axis runs from 0 to y_tops[column], shared across figures. If mark_events,
+    member dots use event_markers (tornadic vs non-tornadic).
     """
-    (label_a, mask_a), (label_b, mask_b) = group_a, group_b
+    groups = [group_a, group_b]
 
     fig, axes = plt.subplots(2, 2, figsize=(14, 10))
     for ax, thresh in zip(axes.flatten(), area_thresholds):
         col = f"avg_area_{int(thresh)}K"
-        data_a = avg_df.loc[mask_a, col].tolist()
-        data_b = avg_df.loc[mask_b, col].tolist()
 
-        plot_data = pd.DataFrame({
-            'Area (km²)': data_a + data_b,
-            'Group': [label_a] * len(data_a) + [label_b] * len(data_b)
-        })
-        sns.violinplot(data=plot_data, x='Group', y='Area (km²)',
-                       palette=colors, ax=ax, inner='box', cut=0)
-
-        # Individual members, with fixed-seed horizontal jitter
+        # Fixed-seed horizontal jitter, the same in every panel
         np.random.seed(42)
-        x_a = np.random.normal(0, 0.04, size=len(data_a))
-        x_b = np.random.normal(1, 0.04, size=len(data_b))
-        ax.scatter(x_a, data_a, alpha=0.5, s=30, c=colors[0],
-                   edgecolors='black', linewidths=0.5, zorder=3)
-        ax.scatter(x_b, data_b, alpha=0.5, s=30, c=colors[1],
-                   edgecolors='black', linewidths=0.5, zorder=3)
+        ticklabels = []
+        for x, ((label, mask), c) in enumerate(zip(groups, colors)):
+            vals = avg_df.loc[mask, col].to_numpy(dtype=float)
+            events = avg_df.loc[mask, 'event_type'].to_numpy()
+            xj = np.random.normal(x, 0.04, size=len(vals))
 
-        ax.set_ylabel('Time-Averaged Area (km²)', fontsize=11)
+            parts = ax.violinplot([vals], positions=[x], widths=0.65, showmeans=False,
+                                  showmedians=False, showextrema=False)
+            for body in parts['bodies']:
+                body.set_facecolor(c)
+                body.set_alpha(0.25)
+                body.set_edgecolor(c)
+                body.set_linewidth(1.5)
+            ax.hlines(np.median(vals), x - 0.24, x + 0.24, color=c,
+                      linewidth=2.5, zorder=4)
+
+            # Individual members
+            styles = event_markers.items() if mark_events else [(None, ('o', 46))]
+            for ev, (marker, size) in styles:
+                sel = events == ev if ev else np.ones(len(vals), dtype=bool)
+                ax.scatter(xj[sel], vals[sel], s=size, marker=marker, color=c,
+                           alpha=0.85, edgecolors='white', linewidths=0.9, zorder=5)
+            ticklabels.append(f'{label}\n(n={len(vals)})')
+
+        ax.set_xticks([0, 1])
+        ax.set_xticklabels(ticklabels, fontsize=11, fontweight='bold')
+        ax.set_ylim(0, y_tops[col])
+        ax.set_ylabel('Time-Averaged Area (km²)', fontsize=11, fontweight='bold')
         ax.set_title(f'Δθ_e ≤ {int(thresh)}K', fontsize=12, fontweight='bold')
-        ax.set_xlabel('')
-        ax.grid(True, alpha=0.3, axis='y')
+        ax.grid(True, alpha=0.3, linestyle='--', axis='y')
+        ax.set_axisbelow(True)
+
+    if mark_events:
+        handles = [Line2D([], [], marker=marker, linestyle='', color='0.35',
+                          markersize=1.15 * np.sqrt(size), markeredgecolor='white',
+                          label=event_labels[ev])
+                   for ev, (marker, size) in event_markers.items()]
+        fig.legend(handles=handles, loc='upper right', fontsize=11, frameon=False)
 
     fig.suptitle(suptitle, fontsize=15, fontweight='bold')
     plt.tight_layout(rect=[0, 0, 1, 0.96])
-    plt.savefig(os.path.join(composite_dir, filename), dpi=150, bbox_inches='tight')
+    plt.savefig(os.path.join(composite_dir, filename), dpi=violin_dpi, bbox_inches='tight')
     plt.close()
 
 # ============================================================================
@@ -322,14 +351,18 @@ if __name__ == "__main__":
     is_tor = avg_df['event_type'] == 'torV2'
     is_nt = avg_df['event_type'] == 'ntV2'
 
+    # Shared y-axis top per threshold: highest member value + 5% headroom
+    y_tops = {f"avg_area_{int(t)}K": 1.05 * avg_df[f"avg_area_{int(t)}K"].max()
+              for t in area_thresholds}
+
     plot_violins(avg_df, ('2-moment', is_2m), ('3-moment', is_3m),
-                 ['C0', 'C1'], '2-moment vs 3-moment',
-                 "violinplot_2m_vs_3m.png")
+                 scheme_colors, '2-moment vs 3-moment',
+                 "violinplot_2m_vs_3m.png", y_tops, mark_events=True)
     plot_violins(avg_df, ('Tornadic', is_2m & is_tor), ('Non-Tornadic', is_2m & is_nt),
-                 ['#9467bd', '#ff7f0e'], '2-moment: Tornadic vs Non-Tornadic',
-                 "violinplot_2m_tor_vs_nt.png")
+                 event_colors, '2-moment: Tornadic vs Non-Tornadic',
+                 "violinplot_2m_tor_vs_nt.png", y_tops)
     plot_violins(avg_df, ('Tornadic', is_3m & is_tor), ('Non-Tornadic', is_3m & is_nt),
-                 ['#9467bd', '#ff7f0e'], '3-moment: Tornadic vs Non-Tornadic',
-                 "violinplot_3m_tor_vs_nt.png")
+                 event_colors, '3-moment: Tornadic vs Non-Tornadic',
+                 "violinplot_3m_tor_vs_nt.png", y_tops)
 
     print(f"Done. CSVs in {csv_dir}/, figures in {composite_dir}/")
