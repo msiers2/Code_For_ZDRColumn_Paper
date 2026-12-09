@@ -20,7 +20,9 @@ points (S > 0, condensation) are included in the means. Rates are per minute
 
 Outputs (OUTPUT_DIR):
   violinplot_mean_by_scheme_by_level.png  QREVP (top), COOL_RATE (bottom);
-                                          one dot per member
+                                          median bar; one marker per member
+                                          (circle = tornadic, triangle =
+                                          non-tornadic)
   violin_plot_values.csv                  the plotted values
 
 References
@@ -47,11 +49,12 @@ from scipy.special import gamma as gamma_
 
 import metpy.calc as mpcalc
 from metpy.units import units
-import seaborn as sns
 
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
+from matplotlib.lines import Line2D
+from matplotlib.transforms import blended_transform_factory
 
 warnings.filterwarnings('ignore')
 
@@ -60,7 +63,7 @@ warnings.filterwarnings('ignore')
 
 # CM1 run folders: coffer_cm1_nssl{scheme}_{event}_{member}/cm1out_XXXXXX.nc
 BASE_DIR = '/scratch/negishi/msiers'
-OUTPUT_DIR = 'evaporation_violins_by_level2'
+OUTPUT_DIR = 'evaporation_violins_by_level123'
 
 # Target heights (km AGL); each is matched to the nearest model level
 TARGET_HEIGHTS_KM = [0.10, 0.50, 1.00]
@@ -69,8 +72,10 @@ TARGET_HEIGHTS_KM = [0.10, 0.50, 1.00]
 FILE_START = 45
 FILE_END = 120
 
-# Colors for 2M vs 3M
+# Colors for 2M vs 3M; member markers by event
 COLORS = {'2m': '#2E86AB', '3m': '#E63946'}
+EVENT_MARKERS = {'torV2': 'o', 'ntV2': '^'}
+EVENT_LABELS = {'torV2': 'Tornadic', 'ntV2': 'Non-tornadic'}
 
 output_dir = Path(OUTPUT_DIR)
 output_dir.mkdir(exist_ok=True, parents=True)
@@ -465,7 +470,6 @@ def build_plot_table(all_data):
                 'event':          data['event'],
                 'member':         data['member'],
                 'height_km':      height_km,
-                'Level (km AGL)': f'{height_km:.2f} km',
                 'QREVP_mean':     np.mean(qrevp_vals),
                 'COOL_RATE_mean': np.mean(cool_vals),
                 'n_files_with_rain': len(qrevp_vals),
@@ -476,24 +480,27 @@ def build_plot_table(all_data):
 def save_plot_table(df):
     """Save the plotted values to CSV."""
     csv_path = output_dir / 'violin_plot_values.csv'
-    df.drop(columns=['Level (km AGL)']).to_csv(csv_path, index=False, float_format='%.6e')
+    df.to_csv(csv_path, index=False, float_format='%.6e')
     print(f'\nCSV saved: {csv_path}  ({len(df)} rows)')
 
 
 # ══ PLOT ══════════════════════════════════════════════════════════════════════
 
 def plot_mean_violins_by_scheme(df):
-    """Violins by level, 2M vs 3M as hue: QREVP (top), COOL_RATE (bottom)."""
+    """
+    Violins grouped by level, [2M | 3M] per level: QREVP (top), COOL_RATE
+    (bottom). Median bar only; every member is a jittered marker shaped by event.
+    """
     print('\nGenerating violin plot: 2M vs 3M by level...')
 
     if df.empty:
         print('  No data available for violin plot; skipping.')
         return
 
-    level_order = [f'{h:.2f} km' for h in sorted(df['height_km'].unique())]
-    n_levels    = len(level_order)
-    n_2m        = df[df['scheme'] == '2m']['run_id'].nunique()
-    n_3m        = df[df['scheme'] == '3m']['run_id'].nunique()
+    heights  = sorted(df['height_km'].unique())
+    n_levels = len(heights)
+    n_2m     = df[df['scheme'] == '2m']['run_id'].nunique()
+    n_3m     = df[df['scheme'] == '3m']['run_id'].nunique()
 
     fig, axes = plt.subplots(2, 1, figsize=(4 * n_levels, 10), sharex=True)
     fig.suptitle(
@@ -501,37 +508,71 @@ def plot_mean_violins_by_scheme(df):
         fontsize=14, fontweight='bold', y=0.99
     )
 
+    GROUP_GAP = 0.9   # extra space between levels, in violin widths
     for ax, var, ylabel in zip(axes,
                                 ['QREVP_mean',        'COOL_RATE_mean'],
                                 ['QREVP (kg/kg/min)', 'Cooling Rate (K/min)']):
-        sns.violinplot(
-            data=df, x='Level (km AGL)', y=var, hue='scheme',
-            palette=COLORS, inner='box', cut=0,
-            order=level_order, hue_order=['2m', '3m'],
-            ax=ax
-        )
-
-        # Member points, jittered around seaborn's dodged positions (±0.2)
-        np.random.seed(42)
-        for hue_idx, scheme in enumerate(['2m', '3m']):
-            offset = (hue_idx - 0.5) * 0.4
-            for lv_idx, lv_label in enumerate(level_order):
-                vals = df.loc[
-                    (df['Level (km AGL)'] == lv_label) & (df['scheme'] == scheme),
-                    var
-                ].dropna().values
+        rng = np.random.default_rng(0)   # fixed seed: same jitter in both panels
+        ticks, ticklabels, group_label_x = [], [], []
+        x = 1.0
+        for gi, h in enumerate(heights):
+            if gi:
+                ax.axvline(x - 0.5 + GROUP_GAP / 2, color='0.75', linewidth=1, zorder=1)
+                x += GROUP_GAP
+            start = x
+            for scheme in ('2m', '3m'):
+                sel    = df[(df['height_km'] == h) & (df['scheme'] == scheme)]
+                vals   = sel[var].to_numpy(dtype=float)
+                ok     = np.isfinite(vals)
+                vals   = vals[ok]
+                events = sel['event'].to_numpy()[ok]
                 if vals.size == 0:
                     continue
-                jitter = np.random.normal(lv_idx + offset, 0.04, len(vals))
-                ax.scatter(jitter, vals, alpha=0.55, s=35, c=COLORS[scheme],
-                           edgecolors='black', linewidths=0.4, zorder=3)
+                c = COLORS[scheme]
+                if vals.size > 1 and np.ptp(vals) > 0:   # a KDE needs spread
+                    parts = ax.violinplot([vals], positions=[x], widths=0.65,
+                                          showmeans=False, showmedians=False,
+                                          showextrema=False)
+                    for body in parts['bodies']:
+                        body.set_facecolor(c)
+                        body.set_alpha(0.25)
+                        body.set_edgecolor(c)
+                        body.set_linewidth(1.5)
+                ax.hlines(float(np.median(vals)), x - 0.24, x + 0.24,
+                          color=c, linewidth=2.5, zorder=4)
+                jitter = rng.uniform(-0.09, 0.09, size=vals.size)
+                for ev in np.unique(events):
+                    m = events == ev
+                    ax.scatter(x + jitter[m], vals[m], s=46, color=c, alpha=0.85,
+                               marker=EVENT_MARKERS.get(ev, 's'),
+                               edgecolors='white', linewidths=0.9, zorder=5)
+                ticks.append(x)
+                ticklabels.append(f'{scheme.upper()}\n(n={vals.size})')
+                x += 1
+            group_label_x.append(((start + x - 1) / 2, f'{h:.2f} km AGL'))
 
-        ax.set_ylabel(ylabel, fontweight='bold', fontsize=11)
-        ax.set_xlabel('')
+        ax.set_ylabel(ylabel, fontweight='bold', fontsize=13)
         ax.grid(True, alpha=0.3, linestyle='--', axis='y')
-        ax.legend(title='Scheme', fontsize=9, title_fontsize=9, framealpha=0.9)
+        ax.set_axisbelow(True)
 
-    axes[-1].set_xlabel('Height AGL', fontweight='bold', fontsize=12)
+    # Shared x-axis: ticks, level labels and limits set once, on the bottom panel
+    ax = axes[-1]
+    ax.set_xticks(ticks)
+    ax.set_xticklabels(ticklabels, fontsize=11, fontweight='bold')
+    trans = blended_transform_factory(ax.transData, ax.transAxes)
+    for gx, label in group_label_x:
+        ax.text(gx, -0.145, label, transform=trans, ha='center', va='top',
+                fontsize=12, fontweight='bold')
+    ax.set_xlim(0.4, x - 0.4)
+
+    # Marker key (event); scheme is given by color and the tick labels
+    present = set(df['event'])
+    handles = [Line2D([], [], linestyle='', marker=mk, markersize=8,
+                      markerfacecolor='0.45', markeredgecolor='white',
+                      label=EVENT_LABELS.get(ev, ev))
+               for ev, mk in EVENT_MARKERS.items() if ev in present]
+    axes[0].legend(handles=handles, fontsize=10, framealpha=0.9)
+
     plt.tight_layout()
 
     fname = 'violinplot_mean_by_scheme_by_level.png'
