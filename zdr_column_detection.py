@@ -174,7 +174,7 @@ TEMP_MAX_C = 0.0
 #                    to observations.
 #Bidirectional: relative to 'local' it ADDS warm updraft voxels above the environmental
 #0 C level and REMOVES subfreezing cold-pool voxels below it ([SPATIAL_MASK] logs both).
-TEMPERATURE_CRITERION = 'local'
+TEMPERATURE_CRITERION = 'environmental'
 
 #Vertical snapping for the environmental band: 'edge' includes a level only if its
 #whole cell lies inside the band (conservative); 'center' if its centre does, matching
@@ -846,7 +846,7 @@ def build_crsim_dataset(crsim_paths, cm1_paths):
     for i, (crpath, cm1path) in enumerate(zip(crsim_paths, cm1_paths)):
         print(f"Processing pair {i+1}/{len(crsim_paths)}: {os.path.basename(crpath)}")
 
-        ds = xr.open_dataset(crpath)
+        ds = xr.open_dataset(crpath)[[CRSIM_ZDR]] # only ZDR is used; loading every CR-SIM field would multiply memory
 
 
         try:
@@ -1034,7 +1034,7 @@ def main():
 
     #Output directory is derived from the criterion, so switching criteria cannot
     #overwrite the other criterion's output for the same RUN_ID.
-    RUN_TAG = 'VOXELF' if TEMPERATURE_CRITERION == 'local' else 'ENVTEMPF'
+    RUN_TAG = 'VOXELF' if TEMPERATURE_CRITERION == 'local' else 'ENVTEMPFTEST'
     output_dir = f'./zdr_simplified_analysis{RUN_TAG}_{RUN_ID}'
     os.makedirs(output_dir, exist_ok=True)
 
